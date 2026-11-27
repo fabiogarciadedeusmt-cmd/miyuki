@@ -138,6 +138,15 @@
       font-size: 0.85rem;
     }
 
+    .btn-group {
+      display: flex;
+      gap: 10px;
+    }
+
+    .btn-group button {
+      flex: 1;
+    }
+
     main {
       max-width: 1100px;
       width: 100%;
@@ -572,6 +581,17 @@
         <div class="divider"></div>
 
         <div class="form-group">
+          <label>Backup de Dados</label>
+          <div class="btn-group">
+            <button type="button" class="btn-outline" id="btnExportData">Exportar Dados</button>
+            <button type="button" class="btn-outline" id="btnImportData">Importar Dados</button>
+          </div>
+          <input type="file" id="inputImportFile" accept=".json,application/json" style="display: none;">
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="form-group">
           <label>Banco de Dados</label>
           <button type="button" class="btn-danger" id="btnClearDatabase">Limpar Banco de Dados</button>
         </div>
@@ -643,6 +663,21 @@
       <div class="modal-footer">
         <button type="button" class="btn-outline" id="btnConfirmNo">Cancelar</button>
         <button type="button" class="btn-primary" id="btnConfirmYes">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="modalAlert">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="alertTitle">Aviso</h2>
+        <button type="button" class="close-btn" id="btnAlertCloseX">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="alertMessage"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-primary" id="btnAlertOk">OK</button>
       </div>
     </div>
   </div>
@@ -798,6 +833,98 @@
         btnNo.addEventListener("click", onNo);
         btnX.addEventListener("click", onNo);
       });
+    }
+
+    function showAlertDialog(title, message) {
+      return new Promise((resolve) => {
+        const modal = document.getElementById("modalAlert");
+        document.getElementById("alertTitle").textContent = title;
+        document.getElementById("alertMessage").textContent = message;
+        modal.classList.add("active");
+
+        const btnOk = document.getElementById("btnAlertOk");
+        const btnX = document.getElementById("btnAlertCloseX");
+
+        const cleanup = () => {
+          modal.classList.remove("active");
+          btnOk.removeEventListener("click", onClose);
+          btnX.removeEventListener("click", onClose);
+          resolve();
+        };
+
+        const onClose = () => cleanup();
+
+        btnOk.addEventListener("click", onClose);
+        btnX.addEventListener("click", onClose);
+      });
+    }
+
+    function handleExportData() {
+      const dataStr = JSON.stringify(appState, null, 2);
+      const blob = new Blob([dataStr], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const now = new Date();
+      const datePart = now.toISOString().slice(0, 10);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `controle_times_backup_${datePart}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function isValidImportedState(data) {
+      if (!data || typeof data !== "object") return false;
+      if (typeof data.teamSize !== "number" || data.teamSize < 1) return false;
+      if (!Array.isArray(data.players)) return false;
+
+      const validGroups = ["Time 1", "Time 2", "Aguardando", "Descanso"];
+      for (const p of data.players) {
+        if (!p || typeof p !== "object") return false;
+        if (typeof p.id !== "number") return false;
+        if (typeof p.name !== "string" || !p.name.trim()) return false;
+        if (typeof p.arrivalTime !== "string" || !p.arrivalTime.includes(":")) return false;
+        if (!validGroups.includes(p.group)) return false;
+      }
+      return true;
+    }
+
+    async function handleImportFile(event) {
+      const file = event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (!isValidImportedState(parsed)) {
+            await showAlertDialog("Erro na Importação", "O arquivo selecionado não possui uma estrutura de dados válida.");
+            return;
+          }
+
+          const confirmed = await showConfirmDialog(
+            "Importar Dados",
+            "A importação substituirá todos os dados atuais do sistema. Deseja continuar?"
+          );
+
+          if (!confirmed) return;
+
+          appState = {
+            teamSize: parsed.teamSize,
+            players: parsed.players
+          };
+
+          await saveStateToDB();
+          renderAll();
+          document.getElementById("modalSettings").classList.remove("active");
+          await showAlertDialog("Importação Concluída", "Os dados foram restaurados com sucesso.");
+        } catch (err) {
+          await showAlertDialog("Erro na Importação", "Não foi possível ler o arquivo JSON selecionado.");
+        }
+      };
+      reader.readAsText(file);
     }
 
     async function handleStartGame() {
@@ -1085,6 +1212,14 @@
         renderPlayersTable();
         document.getElementById("modalPlayers").classList.add("active");
       });
+
+      document.getElementById("btnExportData").addEventListener("click", handleExportData);
+
+      document.getElementById("btnImportData").addEventListener("click", () => {
+        document.getElementById("inputImportFile").click();
+      });
+
+      document.getElementById("inputImportFile").addEventListener("change", handleImportFile);
 
       document.querySelectorAll("[data-close]").forEach((btn) => {
         btn.addEventListener("click", () => {

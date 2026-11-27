@@ -217,11 +217,42 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 10px;
     }
 
     .team-header h2 {
       font-size: 1.25rem;
       font-weight: 700;
+    }
+
+    .team-header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .win-counter {
+      display: none;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      background: #e2e8f0;
+      color: var(--text-main);
+    }
+
+    .win-counter.visible {
+      display: inline-block;
+    }
+
+    .team-1 .win-counter.visible {
+      background: #dbeafe;
+      color: var(--team1-accent);
+    }
+
+    .team-2 .win-counter.visible {
+      background: #ffe4e6;
+      color: var(--team2-accent);
     }
 
     .team-1 .team-header h2 {
@@ -519,7 +550,10 @@
       <section class="team-card team-1">
         <div class="team-header">
           <h2>Time 1</h2>
-          <span class="team-count" id="countTeam1">0 / 6</span>
+          <div class="team-header-meta">
+            <span class="win-counter" id="winsTeam1">Vitórias: 0</span>
+            <span class="team-count" id="countTeam1">0 / 6</span>
+          </div>
         </div>
         <ul class="player-list" id="listTeam1"></ul>
         <div class="team-footer">
@@ -530,7 +564,10 @@
       <section class="team-card team-2">
         <div class="team-header">
           <h2>Time 2</h2>
-          <span class="team-count" id="countTeam2">0 / 6</span>
+          <div class="team-header-meta">
+            <span class="win-counter" id="winsTeam2">Vitórias: 0</span>
+            <span class="team-count" id="countTeam2">0 / 6</span>
+          </div>
         </div>
         <ul class="player-list" id="listTeam2"></ul>
         <div class="team-footer">
@@ -691,24 +728,26 @@
     let appState = {
       teamSize: 6,
       players: [],
-      winStreak: {
-        team: null,
-        count: 0
+      gameStarted: false,
+      teamWins: {
+        "Time 1": 0,
+        "Time 2": 0
       }
     };
 
     function normalizeState(rawState) {
-      const streak = rawState && rawState.winStreak && typeof rawState.winStreak === "object"
+      const wins = rawState && rawState.teamWins && typeof rawState.teamWins === "object"
         ? {
-            team: rawState.winStreak.team || null,
-            count: Number(rawState.winStreak.count) || 0
+            "Time 1": Number(rawState.teamWins["Time 1"]) || 0,
+            "Time 2": Number(rawState.teamWins["Time 2"]) || 0
           }
-        : { team: null, count: 0 };
+        : { "Time 1": 0, "Time 2": 0 };
 
       return {
         teamSize: rawState && Number(rawState.teamSize) > 0 ? Number(rawState.teamSize) : 6,
         players: rawState && Array.isArray(rawState.players) ? rawState.players : [],
-        winStreak: streak
+        gameStarted: Boolean(rawState && rawState.gameStarted),
+        teamWins: wins
       };
     }
 
@@ -789,9 +828,10 @@
           appState = {
             teamSize: 6,
             players: [],
-            winStreak: {
-              team: null,
-              count: 0
+            gameStarted: false,
+            teamWins: {
+              "Time 1": 0,
+              "Time 2": 0
             }
           };
           resolve();
@@ -948,23 +988,29 @@
     }
 
     async function handleStartGame() {
-      if (appState.players.length === 0) return;
+      appState.gameStarted = true;
+      appState.teamWins = {
+        "Time 1": 0,
+        "Time 2": 0
+      };
 
-      const sorted = sortPlayers(appState.players);
-      const size = Number(appState.teamSize) || 6;
+      if (appState.players.length > 0) {
+        const sorted = sortPlayers(appState.players);
+        const size = Number(appState.teamSize) || 6;
 
-      sorted.forEach((player, index) => {
-        if (index < size) {
-          player.group = "Time 1";
-        } else if (index < size * 2) {
-          player.group = "Time 2";
-        } else {
-          player.group = "Aguardando";
-        }
-      });
+        sorted.forEach((player, index) => {
+          if (index < size) {
+            player.group = "Time 1";
+          } else if (index < size * 2) {
+            player.group = "Time 2";
+          } else {
+            player.group = "Aguardando";
+          }
+        });
 
-      appState.players = sorted;
-      appState.winStreak = { team: null, count: 0 };
+        appState.players = sorted;
+      }
+
       await saveStateToDB();
       renderAll();
     }
@@ -973,75 +1019,71 @@
       const targetPerTeam = Math.max(1, size);
       const targetTotal = targetPerTeam * 2;
 
-      const sortedWaiting = sortPlayers(
-        appState.players.filter((p) => p.group === "Aguardando")
-      );
-      const sortedCurrentTeams = sortPlayers(
-        appState.players.filter((p) => p.group === "Time 1" || p.group === "Time 2")
+      const restingPlayers = appState.players.filter((p) => p.group === "Descanso");
+      const currentTeamPlayers = appState.players.filter(
+        (p) => p.group === "Time 1" || p.group === "Time 2"
       );
 
-      const selectedIds = new Set();
-      const nextLineup = [];
-
-      for (const player of sortedWaiting) {
-        if (nextLineup.length >= targetTotal) break;
-        nextLineup.push(player);
-        selectedIds.add(player.id);
-      }
-
-      if (nextLineup.length < targetTotal) {
-        for (const player of sortedCurrentTeams) {
-          if (nextLineup.length >= targetTotal) break;
-          if (!selectedIds.has(player.id)) {
-            nextLineup.push(player);
-            selectedIds.add(player.id);
-          }
-        }
-      }
-
-      for (const player of sortedCurrentTeams) {
-        if (!selectedIds.has(player.id)) {
-          player.group = "Descanso";
-        }
-      }
-
-      nextLineup.forEach((player, index) => {
-        player.group = index < targetPerTeam ? "Time 1" : "Time 2";
+      restingPlayers.forEach((p) => {
+        p.group = "Aguardando";
       });
 
-      appState.winStreak = { team: null, count: 0 };
+      currentTeamPlayers.forEach((p) => {
+        p.group = "Descanso";
+      });
+
+      const waitingPool = sortPlayers(
+        appState.players.filter((p) => p.group === "Aguardando")
+      );
+      const restingPool = sortPlayers(
+        appState.players.filter((p) => p.group === "Descanso")
+      );
+
+      const selectedForTeams = [];
+
+      for (const player of waitingPool) {
+        if (selectedForTeams.length >= targetTotal) break;
+        selectedForTeams.push(player);
+      }
+
+      if (selectedForTeams.length < targetTotal) {
+        for (const player of restingPool) {
+          if (selectedForTeams.length >= targetTotal) break;
+          selectedForTeams.push(player);
+        }
+      }
+
+      selectedForTeams.forEach((player, index) => {
+        player.group = index < targetPerTeam ? "Time 1" : "Time 2";
+      });
     }
 
     async function handleTeamVictory(winningTeam) {
       const losingTeam = winningTeam === "Time 1" ? "Time 2" : "Time 1";
       const size = Number(appState.teamSize) || 6;
 
-      const nextStreakCount = appState.winStreak && appState.winStreak.team === winningTeam
-        ? appState.winStreak.count + 1
-        : 1;
+      if (!appState.teamWins) {
+        appState.teamWins = { "Time 1": 0, "Time 2": 0 };
+      }
 
-      const waitingPlayers = sortPlayers(
-        appState.players.filter((p) => p.group === "Aguardando")
-      );
-
-      const almostTwoTeamsThreshold = Math.max(1, (size * 2) - 1);
-      const shouldSwapBothTeams = nextStreakCount >= 2 && waitingPlayers.length >= almostTwoTeamsThreshold;
+      const nextWinnerWins = (Number(appState.teamWins[winningTeam]) || 0) + 1;
+      const shouldSwapBothTeams = nextWinnerWins >= 2;
 
       const confirmText = shouldSwapBothTeams
-        ? `${winningTeam} venceu pela 2ª vez seguida e há jogadores aguardando para quase dois times. Confirmar a troca dos dois times de uma vez?`
+        ? `${winningTeam} alcançou 2 vitórias. Confirmar a rotação geral de descanso para aguardando e troca dos dois times?`
         : `Confirmar vitória do ${winningTeam}? Os jogadores do ${losingTeam} serão substituídos conforme a fila.`;
 
       const confirmed = await showConfirmDialog("Confirmar Resultado", confirmText);
 
       if (!confirmed) return;
 
-      appState.winStreak = {
-        team: winningTeam,
-        count: nextStreakCount
-      };
+      appState.gameStarted = true;
+      appState.teamWins[winningTeam] = nextWinnerWins;
+      appState.teamWins[losingTeam] = 0;
 
       if (shouldSwapBothTeams) {
         applyTwoTeamSwap(size);
+        appState.teamWins[winningTeam] = 0;
         await saveStateToDB();
         renderAll();
         return;
@@ -1088,9 +1130,23 @@
       renderAll();
     }
 
+    function renderWinCounters() {
+      const el1 = document.getElementById("winsTeam1");
+      const el2 = document.getElementById("winsTeam2");
+      const wins1 = Number(appState.teamWins && appState.teamWins["Time 1"]) || 0;
+      const wins2 = Number(appState.teamWins && appState.teamWins["Time 2"]) || 0;
+
+      el1.textContent = `Vitórias: ${wins1}`;
+      el2.textContent = `Vitórias: ${wins2}`;
+
+      el1.classList.toggle("visible", Boolean(appState.gameStarted));
+      el2.classList.toggle("visible", Boolean(appState.gameStarted));
+    }
+
     function renderMainScreen() {
       const size = Number(appState.teamSize) || 6;
       document.getElementById("displayTeamSize").textContent = size;
+      renderWinCounters();
 
       const sorted = sortPlayers(appState.players);
       const team1 = sorted.filter((p) => p.group === "Time 1");
